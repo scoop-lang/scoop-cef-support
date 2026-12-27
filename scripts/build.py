@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -64,7 +65,17 @@ def prepare(work: Path, arch: str, archive: Path | None) -> None:
         tools, "https://chromium.googlesource.com/chromium/tools/depot_tools.git", DEPOT
     )
     checkout(cef, "https://github.com/chromiumembedded/cef.git", CEF)
+    automate = cef / "tools/automate/automate-git.py"
     if sys.platform == "win32":
+        # Windows 11 bsdtar can reject Unicode paths in the official tarball
+        # under a non-UTF-8 system locale. Use the Python extractor that CEF
+        # already ships for earlier Windows versions, in a workspace copy.
+        source = automate.read_text(encoding="utf-8")
+        automate = work / "automate-win.py"
+        automate.write_text(
+            source.replace(" and sys.getwindowsversion().build < 22000:", ":", 1),
+            encoding="utf-8",
+        )
         run(tools, tools / "bootstrap/win_tools.bat")
     else:
         run(tools, "bash", "-ec", "source ./bootstrap_python3 && bootstrap_python3")
@@ -76,14 +87,30 @@ def prepare(work: Path, arch: str, archive: Path | None) -> None:
             run(work, "curl", "-fL", "--retry", 4, "-C", "-", URL, "-o", temp)
             temp.replace(archive)
     if src.exists() and not (src / "cef").exists():
-        # automate-git skips the initial sync after interrupted hooks.
+        # automate-git skips both the archive patches and sync on a retry.
+        # Its patcher checks for already applied patches before modifying files.
         check_chromium(src)
+
+        def patch(name: str, directory: Path) -> None:
+            run(
+                src,
+                tools / "python-bin" / executable("python3"),
+                cef / "tools/patcher.py",
+                "--patch-file",
+                cef / "patch/patches" / name,
+                "--patch-dir",
+                directory,
+            )
+
+        patch("tarball_deps", src)
+        patch("tarball_gclient", tools)
         run(work / "chromium", tools / executable("gclient"), "sync", "--nohooks")
+        patch("runhooks", src)
         run(work / "chromium", tools / executable("gclient"), "runhooks")
     run(
         work,
         sys.executable,
-        cef / "tools/automate/automate-git.py",
+        automate,
         f"--download-dir={work}",
         f"--branch={BRANCH}",
         f"--checkout={CEF}",
@@ -190,6 +217,17 @@ def main() -> None:
     flags = "symbol_level=0 is_component_build=false"
     if target == "windows64":
         os.environ["DEPOT_TOOLS_WIN_TOOLCHAIN"] = "0"
+        if not shutil.which("patch.exe"):
+            # Git for Windows normally adds only its cmd directory to PATH.
+            git = Path(
+                subprocess.check_output(["git", "--exec-path"], text=True).strip()
+            )
+            patch_bin = git.parents[2] / "usr/bin"
+            if not (patch_bin / "patch.exe").is_file():
+                raise SystemExit(
+                    "Add the Git for Windows usr/bin directory to PATH for patch.exe"
+                )
+            os.environ["PATH"] += os.pathsep + str(patch_bin)
     if target == "linux64":
         flags += " use_sysroot=true"
     os.environ.setdefault("GN_DEFINES", flags)

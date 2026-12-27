@@ -16,7 +16,7 @@
 
 - macOS 需要完整 Xcode。先用 `xcrun metal --version` 检查 Metal 工具链，缺少时执行 `xcodebuild -downloadComponent MetalToolchain`。
 - Linux 使用 Chromium 的 amd64 sysroot。参见 [Linux 构建依赖](https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.108/docs/linux/build_instructions.md)。
-- Windows 使用本地 Visual Studio C++ 工具链。这个 Chromium 版本指定 [Windows SDK 10.0.28000.0 和 Debugging Tools](https://github.com/chromium/chromium/blob/158.0.8127.108/build/vs_toolchain.py)。非默认的 VS 2026 安装位置可通过 `vs2026_install` 指定。
+- Windows 使用 Git for Windows、带 ATL 的本地 Visual Studio C++ 工具链和 64 位 Python。脚本从 Git 的 `usr/bin` 查找 `patch.exe`，仅对本次构建添加路径。Windows 11 系统 tar 在解包官方源码时可能无法读取个别文件名，脚本在工作目录中选用 CEF 自带的 Python 解包分支。这个 Chromium 版本指定 [Windows SDK 10.0.28000.0 和 Debugging Tools](https://github.com/chromium/chromium/blob/158.0.8127.108/build/vs_toolchain.py)。非默认的 VS 2026 安装位置可通过 `vs2026_install` 指定。
 
 ## 构建
 
@@ -40,7 +40,7 @@ python scripts/build.py --work D:\cef158
 | `package` | 从已有 Release 构建目录再生成 SDK |
 | `verify` | 检查 SDK 的平台库、匹配版本和延迟还帧接口 |
 
-重新执行时指定相同的 `--work`。已有官方源码包可用 `--archive /path/to/chromium-158.0.8127.108.tar.xz`。已有匹配的上游目录时，`--work` 指向同时包含 `depot_tools` 和 `chromium/src/cef` 的父目录。源码压缩包和构建中间文件保留在工作区内，便于增量构建。
+重新执行时指定相同的 `--work`。源码已解压但同步依赖或 hooks 中断时重跑 `prepare`。构建阶段的失败可直接重跑 `build`。已有官方源码包可用 `--archive /path/to/chromium-158.0.8127.108.tar.xz`。已有匹配的上游目录时，`--work` 指向同时包含 `depot_tools` 和 `chromium/src/cef` 的父目录。源码压缩包和构建中间文件保留在工作区内，便于增量构建。
 
 ## 使用产物
 
