@@ -20,7 +20,26 @@
 gh workflow run release.yml --ref main -f tag=v158.0.7 -f publish=false
 ```
 
-默认情况下，工作流并行调用三次 [compile.yml](../.github/workflows/compile.yml)。如果已分别手动运行过三个平台的 `compile.yml`，可以复用这三次构建。先用下面的命令找出同一标签对应的三个成功运行，记录各自的 `databaseId`。
+默认情况下，工作流并行调用三次 [compile.yml](../.github/workflows/compile.yml)。也可以按下面的步骤独立构建各平台，最后合并发布。
+
+### 分阶段构建
+
+1. [prepare.yml](../.github/workflows/prepare.yml) 在各平台下载固定的 Chromium 和 CEF，应用补丁，生成 GN / Ninja 构建文件。源码、工具和构建图一起保存为 `source-<平台>`。
+2. [compile.yml](../.github/workflows/compile.yml) 的 `common` 作业编译代码生成器，并把公共依赖、生成文件和 Ninja 构建记录存入 `common-<平台>`。
+3. 同一工作流的 `compile` 矩阵将剩余的单输出 C、C++ 和 Objective-C 编译任务分配给多台同平台运行器。每个分片只上传分配给它的目标文件。最后 `link` 作业收齐分片，按原始依赖关系构建剩余目标、链接并生成 `sdk-<平台>`。
+
+例如，单独构建 Linux 版可执行以下两条命令。在第一条返回的运行页面确认对应平台已成功，再把运行 ID 填入 `SOURCE_RUN`。也可直接执行第二条并省略 `source_run`，由它自动准备源码。
+
+```sh
+gh workflow run prepare.yml --ref main -f target=linux64
+gh workflow run compile.yml --ref main -f target=linux64 -f tag=v158.0.7 -f source_run="$SOURCE_RUN"
+```
+
+将 `linux64` 换成 `macosarm64` 或 `windows64` 可构建另外两个平台。用 `prepare.yml` 的 `target=all` 可让三个平台共用同一个准备运行 ID。源码、公共依赖和分片在 Actions 里保留两天，完整 SDK 保留七天。遇到临时错误可用 `gh run rerun "$RUN_ID" --failed` 重试失败的作业和依赖它的作业。
+
+### 复用成功的平台构建
+
+如果已分别手动运行过三个平台的 `compile.yml`，先用下面的命令找出同一标签对应的三个成功运行，记录各自的 `databaseId`。
 
 ```sh
 gh run list --workflow compile.yml --branch main --event workflow_dispatch \

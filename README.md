@@ -38,6 +38,7 @@ python scripts/build.py --work D:\cef158
 | --- | --- |
 | `all` | 默认。准备、构建、打包、检查产物 |
 | `prepare` | 下载版本匹配的源代码和工具，生成工作区，应用补丁 |
+| `configure` | 执行 `prepare` 后生成 GN / Ninja 构建文件，供分片编译使用 |
 | `build` | 从已准备的工作区生成项目，增量编译并打包 |
 | `package` | 从已有 Release 构建目录再生成 SDK |
 | `verify` | 检查 SDK 的平台库、匹配版本和延迟还帧接口 |
@@ -58,7 +59,7 @@ SDK 目录可单独保留。在删除专用临时工作区前确认 SDK 已输�
 
 ## 持续集成和发布
 
-[CI](.github/workflows/ci.yml) 在主分支和 PR 中核对固定版本的 CEF 上游、补丁和 SDK 打包脚本。[发布说明](docs/release.md) 介绍三平台归档、本地校验、草稿演练和可选的自托管源码构建。SDK 通过 GitHub Releases 分发，[scoop-cef](https://github.com/scoop-lang/scoop-cef) 独立发布 Scoop 库。
+[CI](.github/workflows/ci.yml) 在主分支和 PR 中检查固定版本的 CEF 上游、补丁、分片编译与 SDK 打包脚本。三个平台均使用 GitHub 托管运行器构建。[发布说明](docs/release.md) 介绍怎样分阶段编译、复用成功的平台构建、演练发布和校验下载的 SDK。SDK 通过 GitHub Releases 分发，[scoop-cef](https://github.com/scoop-lang/scoop-cef) 独立发布 Scoop 库。
 
 ## 许可
 
