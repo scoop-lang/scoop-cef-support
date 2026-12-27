@@ -227,7 +227,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "stage",
-        choices=["all", "prepare", "build", "package", "verify"],
+        choices=["all", "prepare", "configure", "build", "package", "verify"],
         nargs="?",
         default="all",
     )
@@ -282,7 +282,7 @@ def main() -> None:
     if target == "linux64":
         flags += " use_sysroot=true"
     os.environ.setdefault("GN_DEFINES", flags)
-    if args.stage in ("all", "prepare"):
+    if args.stage in ("all", "prepare", "configure"):
         work.mkdir(parents=True, exist_ok=True)
         prepare(work, arch, args.archive.resolve() if args.archive else None)
     verify_revision(tools, DEPOT)
@@ -302,6 +302,8 @@ def main() -> None:
             else "cef_create_projects.sh"
         )
         run(cef, cef / create)
+        if args.stage == "configure":
+            return
         jobs = ["-j", args.jobs] if args.jobs else []
         run(
             src,

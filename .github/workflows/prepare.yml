@@ -1,0 +1,50 @@
+name: Prepare Chromium
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        default: all
+        options: [all, macosarm64, linux64, windows64]
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  configure:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ inputs.target == 'all' && fromJSON('["macosarm64","linux64","windows64"]') || fromJSON(format('["{0}"]', inputs.target)) }}
+    runs-on: ${{ matrix.target == 'windows64' && 'windows-2025' || matrix.target == 'linux64' && 'ubuntu-24.04' || 'xcode-27' }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/host
+      - name: Apply the deferred frame patch and generate the Ninja graph
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/build.py configure --work "$WORK"
+      - name: Preserve the configured sources and timestamps
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h "$WORK"
+          "$TAR" --format=pax --exclude=./chromium.tar.xz -cf - -C "$WORK" . |
+            zstd -T2 -3 -o source.tar.zst
+          ls -lh source.tar.zst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source-${{ matrix.target }}
+          path: source.tar.zst
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error

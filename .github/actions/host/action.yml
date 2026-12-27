@@ -1,0 +1,47 @@
+name: Prepare a native Chromium host
+description: Install build tools outside the portable source directory.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.13'
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        ./.github/scripts/windows.ps1 -Work D:\c
+        "WORK=D:/c" >> $env:GITHUB_ENV
+        "TAR=tar" >> $env:GITHUB_ENV
+        "GIT_CONFIG_COUNT=1" >> $env:GITHUB_ENV
+        "GIT_CONFIG_KEY_0=core.autocrlf" >> $env:GITHUB_ENV
+        "GIT_CONFIG_VALUE_0=false" >> $env:GITHUB_ENV
+    - if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        # Only keep the Xcode selected on the disposable hosted image.
+        test "$RUNNER_ENVIRONMENT" = github-hosted
+        dev=$(realpath "$(xcode-select -p)")
+        for bundle in /Applications/Xcode_*.app; do
+          if [[ -d "$bundle" && ! -L "$bundle" && "$dev" != "$bundle/"* ]]; then
+            sudo rm -r "$bundle"
+          fi
+        done
+        xcrun metal --version
+        command -v gtar || brew install gnu-tar
+        echo "WORK=$HOME/c" >> "$GITHUB_ENV"
+        echo "TAR=gtar" >> "$GITHUB_ENV"
+        df -h "$HOME"
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        echo "WORK=$HOME/c" >> "$GITHUB_ENV"
+        echo "TAR=tar" >> "$GITHUB_ENV"
+    - shell: bash
+      run: |
+        mkdir -p "$WORK"
+        "$TAR" --version
+        zstd --version
+        echo "DEPOT_TOOLS_UPDATE=0" >> "$GITHUB_ENV"
+        echo "PYTHONUTF8=1" >> "$GITHUB_ENV"
+        echo "PYTHONUNBUFFERED=1" >> "$GITHUB_ENV"
+        echo "GIT_TERMINAL_PROMPT=0" >> "$GITHUB_ENV"
