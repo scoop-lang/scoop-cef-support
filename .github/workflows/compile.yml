@@ -66,7 +66,7 @@ jobs:
             sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE" | jq -er '
               select(.path == ".github/workflows/prepare.yml" and .event == "workflow_dispatch"
                 and .head_branch == "main" and .head_repository.full_name == env.GITHUB_REPOSITORY) | .head_sha')
-            git diff --exit-code "$sha" HEAD -- scripts/build.py patches .github/scripts/windows.ps1
+            git diff --exit-code "$sha" HEAD -- scripts/build.py patches ':!patches/windows-link' .github/scripts/windows.ps1
           fi
 
   prepare:
@@ -186,6 +186,11 @@ jobs:
           PLATFORM: ${{ inputs.target }}
         run: |
           set -euo pipefail
+          if [[ "$PLATFORM" == windows64 ]]; then
+            # InstanceTracer belongs to the common build. Its edge remains
+            # in the final Ninja graph, which rebuilds it before linking.
+            git -C "$WORK/chromium/src" apply "$GITHUB_WORKSPACE/patches/windows-link/instance-tracer.patch"
+          fi
           python scripts/shards.py link --work "$WORK" -j ${{ needs.plan.outputs.jobs }} \
             --count ${{ needs.plan.outputs.count }} --dist parts
           python scripts/build.py package --work "$WORK"

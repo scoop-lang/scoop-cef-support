@@ -51,8 +51,14 @@ def verify_run(repo: str, target: str, run_id: str, *, partial: bool = False) ->
             f"{target} run {run_id} must be a matching compile.yml "
             f"workflow_dispatch on {repo} main"
         )
+    inputs = BUILD_INPUTS
+    # Only the final Windows link consumes this patch. Configured source and
+    # object shards can be reused when the patch changes, but a finished
+    # Windows SDK must have been linked with the release version.
+    if target != "windows64" or partial:
+        inputs = (*inputs, ":!patches/windows-link")
     changes = subprocess.check_output(
-        ["git", "diff", "--name-only", sha, "HEAD", "--", *BUILD_INPUTS], text=True
+        ["git", "diff", "--name-only", sha, "HEAD", "--", *inputs], text=True
     )
     if changes:
         raise SystemExit(

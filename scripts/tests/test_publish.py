@@ -120,10 +120,21 @@ class BuildRunsTest(unittest.TestCase):
                 "scripts/shards.py",
                 "scripts/release.py",
                 "patches",
+                ":!patches/windows-link",
                 ".github/actions/host",
                 ".github/scripts/windows.ps1",
             },
         )
+        command.side_effect = [json.dumps(self.run_data), ""]
+        release_runs.verify_run(REPO, "windows64", "42", partial=True)
+        self.assertIn(":!patches/windows-link", command.call_args.args[0])
+        command.side_effect = [
+            json.dumps(self.run_data),
+            "patches/windows-link/instance-tracer.patch\n",
+        ]
+        with self.assertRaisesRegex(SystemExit, "instance-tracer.patch"):
+            release_runs.verify_run(REPO, "windows64", "42")
+        self.assertNotIn(":!patches/windows-link", command.call_args.args[0])
         command.side_effect = [json.dumps(self.run_data), "patches/cef.patch\n"]
         with self.assertRaisesRegex(SystemExit, "patches/cef.patch"):
             release_runs.verify_run(REPO, "linux64", "42")
