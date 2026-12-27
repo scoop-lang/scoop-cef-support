@@ -58,7 +58,9 @@ class ShardTest(unittest.TestCase):
             out = src / "out" / f"Release_GN_{arch}"
             out.mkdir(parents=True)
             (out / "build.ninja").write_text("subninja toolchain.ninja\n")
-            (out / "toolchain.ninja").write_text(MANIFEST)
+            manifest = b"# toolchain \xc3\n" + MANIFEST.encode()
+            (out / "toolchain.ninja").write_bytes(manifest)
+            (out / "unreferenced.ninja").write_bytes(b"include missing.ninja\n")
             (out / "generator.cc").write_text(
                 '#include <cstdio>\nint main() { puts("#define ANSWER 42"); }\n'
             )
@@ -106,6 +108,6 @@ class ShardTest(unittest.TestCase):
             self.assertNotIn(" -c first.cc ", result.stdout)
             self.assertNotIn(" -c second.cc ", result.stdout)
             subprocess.run([out / "cefclient"], check=True)
-            self.assertEqual((out / "toolchain.ninja").read_text(), MANIFEST)
+            self.assertEqual((out / "toolchain.ninja").read_bytes(), manifest)
             with self.assertRaisesRegex(SystemExit, "second.obj"):
                 shards.restore(out, ["obj/second.obj"], dist / "part-0.tar.zst")

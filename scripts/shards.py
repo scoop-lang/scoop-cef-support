@@ -45,6 +45,12 @@ def unescape(name: str) -> str:
     return ESCAPE.sub(r"\1", name).replace("\\", "/")
 
 
+def manifest_text(out: Path, name: str) -> str:
+    # Ninja accepts arbitrary bytes in command lines. Preserve them in the
+    # shadow graph, including bytes outside UTF-8 in generated tool commands.
+    return (out / unescape(name)).read_text(encoding="utf-8", errors="surrogateescape")
+
+
 def objects(ninja: Path, out: Path, targets: list[str]) -> set[str]:
     data = subprocess.check_output(
         [ninja, "-t", "inputs", *targets], cwd=out, encoding="utf-8"
@@ -75,8 +81,11 @@ def common(ninja: Path, out: Path, targets: list[str], jobs: int) -> None:
     needed = objects(ninja, out, targets)
     dependencies = set()
     candidates = {}
-    for path in out.rglob("*.ninja"):
-        for match in OBJECT.finditer(path.read_text(encoding="utf-8")):
+    pending = ["build.ninja"]
+    while pending:
+        graph = manifest_text(out, pending.pop())
+        pending.extend(m[2] for m in INCLUDE.finditer(graph))
+        for match in OBJECT.finditer(graph):
             name = unescape(match[1])
             if name not in needed or any(marker in name for marker in LATE):
                 continue
@@ -166,14 +175,14 @@ def link(
             return ""
 
         def rewrite(name: str) -> str:
-            source = (out / unescape(name)).read_text(encoding="utf-8")
+            source = manifest_text(out, name)
             text = INCLUDE.sub(lambda m: m[1] + " " + rewrite(m[2]), source)
             text = OBJECT.sub(omit, text)
             if text == source:
                 return name
             dest = Path(tmp) / unescape(name)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(text, encoding="utf-8")
+            dest.write_text(text, encoding="utf-8", errors="surrogateescape")
             return Path(tmp).name + "/" + name
 
         manifest = rewrite("build.ninja")
