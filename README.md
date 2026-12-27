@@ -1,0 +1,55 @@
+# scoop-cef-support
+
+在 macOS、Linux 和 Windows 的本机构建机上，从 Chromium 源码构建带[延迟还帧接口](patches/README.md)的 CEF minimal SDK。输出包含 CEF 本体、运行资源、头文件、CMake 文件和匹配的 C++ wrapper 源码。构建过程无需 Scoop、Skia 或应用仓库。
+
+| 主机 | SDK 目录名 | 附加构建目标 |
+| --- | --- | --- |
+| macOS ARM64 | `macosarm64` | Framework |
+| Linux x86-64 | `linux64` | `chrome_sandbox` |
+| Windows x64 | `windows64` | `bootstrap` 和 `bootstrapc` |
+
+版本固定为 [CEF 158.0.7，提交 8900448](https://github.com/chromiumembedded/cef/tree/89004482e7003e635a6178275ac8c294c1512103) 和 [Chromium 158.0.8127.108](https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.108)。[depot_tools 版本](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/CHROMIUM_BUILD_COMPATIBILITY.txt) 跟随这次 CEF 提交。补丁改动 CEF 的渲染处理器及离屏捕获代码，保留原版回调。
+
+## 准备
+
+按 [CEF 构建说明](https://chromiumembedded.github.io/cef/branches_and_building) 准备 Git、Python 3、curl、tar 和编译依赖。需要可访问 GitHub、Chromium Git、Google Storage 和 CIPD。使用短路径的独立工作区，预留数百 GB 的 SSD 空间。上游工具会修改工作区内的 Chromium、CEF 和 depot_tools。脚本不更改全局 Git 设置。
+
+- macOS 需要完整 Xcode。先用 `xcrun metal --version` 检查 Metal 工具链，缺少时执行 `xcodebuild -downloadComponent MetalToolchain`。
+- Linux 使用 Chromium 的 amd64 sysroot。参见 [Linux 构建依赖](https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.108/docs/linux/build_instructions.md)。
+- Windows 使用本地 Visual Studio C++ 工具链。这个 Chromium 版本指定 [Windows SDK 10.0.28000.0 和 Debugging Tools](https://github.com/chromium/chromium/blob/158.0.8127.108/build/vs_toolchain.py)。非默认的 VS 2026 安装位置可通过 `vs2026_install` 指定。
+
+## 构建
+
+在对应平台的仓库根目录运行。首次执行会下载并校验约 4 GB 的官方源码压缩包，再通过 CEF 的 [automate-git.py](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/tools/automate/automate-git.py) 解包和拉取依赖。默认生成单一的 Release、非组件构建，使用 `symbol_level=0`。可用 `-j` 限制并行编译任务数。
+
+```sh
+# macOS 或 Linux
+python3 scripts/build.py --work "$HOME/cef158"
+```
+
+```powershell
+# Windows
+python scripts/build.py --work D:\cef158
+```
+
+| 子命令 | 工作内容 |
+| --- | --- |
+| `all` | 默认。准备、构建、打包、检查产物 |
+| `prepare` | 下载版本匹配的源代码和工具，生成工作区，应用补丁 |
+| `build` | 从已准备的工作区生成项目，增量编译并打包 |
+| `package` | 从已有 Release 构建目录再生成 SDK |
+| `verify` | 检查 SDK 的平台库、匹配版本和延迟还帧接口 |
+
+重新执行时指定相同的 `--work`。已有官方源码包可用 `--archive /path/to/chromium-158.0.8127.108.tar.xz`。已有匹配的上游目录时，`--work` 指向同时包含 `depot_tools` 和 `chromium/src/cef` 的父目录。源码压缩包和构建中间文件保留在工作区内，便于增量构建。
+
+## 使用产物
+
+SDK 默认位于 `.build/<平台>/cef-deferred_minimal`。使用 `--output` 可改变这个 SDK 目录的父目录。把整个 SDK 交给应用，保留 `LICENSE.txt` 和 `CREDITS.html`。在同级的 `scoop-cef` 仓库中，`scripts/build.py` 会自动识别本机 SDK。若两仓库未并排存放，显式指定 `--sdk` 或 `CEF_ROOT`。
+
+```sh
+python3 scripts/build.py verify
+cd ../scoop-cef
+python3 scripts/test.py --require-deferred
+```
+
+SDK 目录可单独保留。在删除专用临时工作区前确认 SDK 已输出到工作区以外。

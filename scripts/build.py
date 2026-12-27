@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Build a native, non-component CEF SDK with deferred GPU frame release."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import platform
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BRANCH = "8127"
+CEF = "89004482e7003e635a6178275ac8c294c1512103"
+DEPOT = "132599ebbd8d22d1b1bd5ea703a6d3bc493edd71"
+CHROMIUM = "158.0.8127.108"
+SHA256 = "599f17abc63ad485a1aad779ed1f6086273cd0bb3785edd5e3a1a7073c6a71f3"
+URL = f"https://storage.googleapis.com/chromium-browser-official/chromium-{CHROMIUM}.tar.xz"
+PATCH = ROOT / "patches" / f"cef-{CEF[:7]}-deferred-paint.patch"
+PLATFORMS = {
+    ("darwin", "arm64"): ("macosarm64", "arm64", []),
+    ("linux", "x86_64"): ("linux64", "x64", ["chrome_sandbox"]),
+    ("win32", "amd64"): ("windows64", "x64", ["bootstrap", "bootstrapc"]),
+}
+
+
+def run(directory: Path, *args: object) -> None:
+    command = [str(value) for value in args]
+    print(f"[{directory}] {subprocess.list2cmdline(command)}", flush=True)
+    subprocess.run(command, cwd=directory, check=True)
+
+
+def checkout(directory: Path, url: str, revision: str) -> None:
+    if not directory.exists():
+        run(
+            directory.parent,
+            "git",
+            "clone",
+            "-c",
+            "core.autocrlf=false",
+            "--no-checkout",
+            url,
+            directory,
+        )
+        run(directory, "git", "checkout", "--detach", revision)
+    verify_revision(directory, revision)
+
+
+def verify_revision(directory: Path, revision: str) -> None:
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=directory, text=True
+    ).strip()
+    if head != revision:
+        raise SystemExit(
+            f"{directory}: expected {revision}, found {head}. Choose a matching workspace."
+        )
+
+
+def prepare(work: Path, arch: str, archive: Path | None) -> None:
+    tools = work / "depot_tools"
+    cef = work / "cef"
+    checkout(
+        tools, "https://chromium.googlesource.com/chromium/tools/depot_tools.git", DEPOT
+    )
+    checkout(cef, "https://github.com/chromiumembedded/cef.git", CEF)
+    if sys.platform == "win32":
+        run(tools, tools / "bootstrap/win_tools.bat")
+    else:
+        run(tools, "bash", "-ec", "source ./bootstrap_python3 && bootstrap_python3")
+    src = work / "chromium/src"
+    if archive is None:
+        archive = work / "chromium.tar.xz"
+        if not archive.exists() and not src.exists():
+            temp = archive.with_name(archive.name + ".part")
+            run(work, "curl", "-fL", "--retry", 4, "-C", "-", URL, "-o", temp)
+            temp.replace(archive)
+    if src.exists() and not (src / "cef").exists():
+        # automate-git skips the initial sync after interrupted hooks.
+        check_chromium(src)
+        run(work / "chromium", tools / executable("gclient"), "sync", "--nohooks")
+        run(work / "chromium", tools / executable("gclient"), "runhooks")
+    run(
+        work,
+        sys.executable,
+        cef / "tools/automate/automate-git.py",
+        f"--download-dir={work}",
+        f"--branch={BRANCH}",
+        f"--checkout={CEF}",
+        f"--{arch}-build",
+        f"--chromium-archive={archive}",
+        f"--chromium-archive-sha256={SHA256}",
+        "--no-cef-update",
+        "--no-depot-tools-update",
+        "--no-build",
+        "--no-distrib",
+    )
+
+
+def check_chromium(src: Path) -> None:
+    values = dict(
+        line.split("=", 1)
+        for line in (src / "chrome/VERSION").read_text().splitlines()
+        if "=" in line
+    )
+    version = ".".join(values[key] for key in ("MAJOR", "MINOR", "BUILD", "PATCH"))
+    if version != CHROMIUM:
+        raise SystemExit(f"Expected Chromium {CHROMIUM}, found {version}")
+
+
+def apply_patch(cef: Path) -> None:
+    verify_revision(cef, CEF)
+    if subprocess.run(
+        ["git", "apply", "--reverse", "--check", PATCH],
+        cwd=cef,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    ).returncode:
+        run(cef, "git", "apply", "--check", PATCH)
+        run(cef, "git", "apply", PATCH)
+
+
+def executable(name: str) -> str:
+    return name + ".bat" if sys.platform == "win32" else name
+
+
+def verify_sdk(sdk: Path, target: str) -> None:
+    binaries = {
+        "macosarm64": [
+            "Chromium Embedded Framework.framework/Chromium Embedded Framework"
+        ],
+        "linux64": ["libcef.so", "chrome-sandbox"],
+        "windows64": ["libcef.dll", "bootstrapc.exe", "bootstrap.exe"],
+    }
+    for name in binaries[target]:
+        if not (sdk / "Release" / name).is_file():
+            raise SystemExit(f"Missing SDK binary: {name}")
+    for name, symbol in (
+        ("include/cef_version.h", CHROMIUM),
+        ("include/cef_render_handler.h", "OnAcceleratedPaintWithFrame"),
+        ("include/capi/cef_render_handler_capi.h", "on_accelerated_paint_with_frame"),
+        ("libcef_dll/cpptoc/render_handler_cpptoc.cc", "OnAcceleratedPaintWithFrame"),
+    ):
+        if symbol not in (sdk / name).read_text(encoding="utf-8"):
+            raise SystemExit(f"Missing {symbol} in {name}")
+    print(sdk, flush=True)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "stage",
+        choices=["all", "prepare", "build", "package", "verify"],
+        nargs="?",
+        default="all",
+    )
+    parser.add_argument(
+        "--work",
+        type=Path,
+        default=ROOT / ".build/work",
+        help="Dedicated automate-git workspace",
+    )
+    parser.add_argument(
+        "--archive", type=Path, help="Local official Chromium source .tar.xz"
+    )
+    parser.add_argument(
+        "--output", type=Path, help="Parent directory for cef-deferred_minimal"
+    )
+    parser.add_argument("-j", "--jobs", type=int, help="Override autoninja concurrency")
+    args = parser.parse_args()
+    host = (sys.platform, platform.machine().lower())
+    if host not in PLATFORMS:
+        parser.error(f"Unsupported native host: {host}")
+    target, arch, extra = PLATFORMS[host]
+    work = args.work.resolve()
+    tools = work / "depot_tools"
+    src = work / "chromium/src"
+    out = args.output.resolve() if args.output else ROOT / ".build" / target
+    sdk = out / "cef-deferred_minimal"
+    if args.stage == "verify":
+        return verify_sdk(sdk, target)
+    if args.jobs is not None and args.jobs < 1:
+        parser.error("jobs must be positive")
+    config = f"Release_GN_{arch}"
+    os.environ["DEPOT_TOOLS_UPDATE"] = "0"
+    os.environ["PATH"] = os.pathsep.join(
+        (str(tools), str(tools / "python-bin"), os.environ["PATH"])
+    )
+    os.environ["GN_OUT_CONFIGS"] = config
+    flags = "symbol_level=0 is_component_build=false"
+    if target == "windows64":
+        os.environ["DEPOT_TOOLS_WIN_TOOLCHAIN"] = "0"
+    if target == "linux64":
+        flags += " use_sysroot=true"
+        os.environ.setdefault("CEF_INSTALL_SYSROOT", "amd64")
+    os.environ.setdefault("GN_DEFINES", flags)
+    if args.stage in ("all", "prepare"):
+        work.mkdir(parents=True, exist_ok=True)
+        prepare(work, arch, args.archive.resolve() if args.archive else None)
+    verify_revision(tools, DEPOT)
+    check_chromium(src)
+    cef = src / "cef"
+    if args.stage != "package":
+        apply_patch(cef)
+        if args.stage == "prepare":
+            return
+        if target == "macosarm64":
+            run(src, "xcrun", "metal", "--version")
+        create = (
+            "cef_create_projects.bat"
+            if target == "windows64"
+            else "cef_create_projects.sh"
+        )
+        run(cef, cef / create)
+        jobs = ["-j", args.jobs] if args.jobs else []
+        run(
+            src,
+            tools / executable("autoninja"),
+            "-C",
+            "out/" + config,
+            *jobs,
+            "cefclient",
+            *extra,
+        )
+    out.mkdir(parents=True, exist_ok=True)
+    run(
+        cef / "tools",
+        tools / "python-bin" / executable("python3"),
+        "make_distrib.py",
+        "--ninja-build",
+        "--minimal",
+        f"--{arch}-build",
+        "--no-symbols",
+        "--no-docs",
+        "--no-archive",
+        f"--output-dir={out}",
+        "--distrib-subdir=cef-deferred",
+    )
+    verify_sdk(sdk, target)
+
+
+if __name__ == "__main__":
+    main()
