@@ -151,6 +151,55 @@ def executable(name: str) -> str:
     return name + ".bat" if sys.platform == "win32" else name
 
 
+def prepare_windows_archive(src: Path, tools: Path) -> None:
+    # The source archive includes Linux's extensionless python3. CIPD installs
+    # python3.exe alongside it, but GN tries the exact path in .gn first.
+    python = src / "third_party/cpython3/host/bin/python3"
+    if python.is_file() and python.with_suffix(".exe").is_file():
+        with python.open("rb") as stream:
+            linux_binary = stream.read(4) == b"\x7fELF"
+        if linux_binary:
+            python.replace(python.with_suffix(".elf"))
+
+    # CEF's tarball mode skips all Git checkouts. These Windows-only DEPS
+    # are absent from the Linux source archive, even after gclient sync.
+    repos = {
+        "gperf": "chromium/deps/gperf",
+        "microsoft_dxheaders/src": "external/github.com/microsoft/DirectX-Headers",
+        "microsoft_multimedia_redirection/src": "external/github.com/microsoft/multimedia-redirection",
+        "microsoft_webauthn/src": "external/github.com/microsoft/webauthn",
+        "perl": "chromium/deps/perl",
+    }
+    command = [str(tools / "gclient.bat"), "getdep", "--var", "chromium_git"]
+    for name in repos:
+        command.extend(["-r", f"src/third_party/{name}"])
+    host, *revisions = subprocess.check_output(command, cwd=src, text=True).splitlines()
+    if len(revisions) != len(repos):
+        raise SystemExit("gclient getdep did not return all Windows dependencies")
+    for (name, repo), revision in zip(repos.items(), revisions):
+        directory = src / "third_party" / name
+        if not (directory / ".git/HEAD").exists():
+            # gperf already contains the Linux cipd subdirectory.
+            run(src, "git", "init", "-q", directory)
+        if subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", "HEAD"],
+            cwd=directory,
+            stdout=subprocess.DEVNULL,
+            check=False,
+        ).returncode:
+            run(directory, "git", "fetch", "--depth=1", f"{host}/{repo}.git", revision)
+            run(
+                directory,
+                "git",
+                "-c",
+                "core.autocrlf=false",
+                "checkout",
+                "--detach",
+                revision,
+            )
+        verify_revision(directory, revision)
+
+
 def verify_sdk(sdk: Path, target: str) -> None:
     binaries = {
         "macosarm64": [
@@ -239,6 +288,8 @@ def main() -> None:
     cef = src / "cef"
     if args.stage != "package":
         apply_patch(cef)
+        if target == "windows64" and not (src / ".git").exists():
+            prepare_windows_archive(src, tools)
         if args.stage == "prepare":
             return
         if target == "macosarm64":
