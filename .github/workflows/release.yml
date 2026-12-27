@@ -1,0 +1,181 @@
+name: Release CEF SDKs
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: CEF version tag such as v158.0.7 or v158.0.7-scoop.1
+        type: string
+        required: true
+      publish:
+        description: Create the tag on this main commit and publish the verified SDKs
+        type: boolean
+        default: false
+      macosarm64_run:
+        description: Optional macosarm64 compile.yml run ID (all three or none)
+        type: string
+      linux64_run:
+        description: Optional linux64 compile.yml run ID (all three or none)
+        type: string
+      windows64_run:
+        description: Optional windows64 compile.yml run ID (all three or none)
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: cef-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  MACOSARM64_RUN: ${{ inputs.macosarm64_run }}
+  LINUX64_RUN: ${{ inputs.linux64_run }}
+  WINDOWS64_RUN: ${{ inputs.windows64_run }}
+
+jobs:
+  ci:
+    if: >-
+      (github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    uses: ./.github/workflows/ci.yml
+
+  plan:
+    needs: ci
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      commit: ${{ steps.plan.outputs.commit }}
+      reuse: ${{ steps.plan.outputs.reuse }}
+      cef: ${{ steps.plan.outputs.cef }}
+      chromium: ${{ steps.plan.outputs.chromium }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the release commit, version and any prior platform builds
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -m scripts.release_runs plan >> "$GITHUB_OUTPUT"
+          commit=$(git rev-parse HEAD)
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main
+          if [[ "$GITHUB_EVENT_NAME" == push ]] || git show-ref --verify --quiet "refs/tags/$TAG"; then
+            test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$commit"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  compile:
+    needs: plan
+    if: needs.plan.outputs.reuse == 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [macosarm64, linux64, windows64]
+    uses: ./.github/workflows/compile.yml
+    with:
+      target: ${{ matrix.target }}
+      tag: ${{ needs.plan.outputs.tag }}
+
+  verify:
+    needs: [plan, compile]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.reuse == 'false' && needs.compile.result == 'success') ||
+       (needs.plan.outputs.reuse == 'true' && needs.compile.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    outputs:
+      checksums: ${{ steps.sums.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Collect exactly one matching SDK per platform
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.release_runs download
+      - name: Unpack, validate and hash all three SDKs
+        run: python scripts/release.py check --tag "$TAG" --dist dist
+      - id: sums
+        uses: actions/upload-artifact@v7
+        with:
+          name: checksums-${{ github.run_attempt }}
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, verify]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.verify.result == 'success' &&
+      ((github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish))
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.verify.outputs.checksums }}
+          merge-multiple: true
+          path: dist
+      - name: Fetch the same three SDKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.release_runs download
+      - name: Check hashes and publish the verified SDKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+          PUBLISH: ${{ inputs.publish }}
+          CEF: ${{ needs.plan.outputs.cef }}
+          CHROMIUM: ${{ needs.plan.outputs.chromium }}
+        run: bash .github/scripts/publish.sh
+
+  download:
+    needs: [plan, verify, publish]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.verify.result == 'success' &&
+      needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.verify.outputs.checksums }}
+          merge-multiple: true
+          path: verified
+      - name: Download all published SDKs from GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --json isDraft,tagName | jq -e '(.isDraft == false) and .tagName == env.TAG'
+          gh release download "$TAG" -D downloaded -p '*.tar.gz' -p SHA256SUMS
+          cmp verified/SHA256SUMS downloaded/SHA256SUMS
+      - name: Verify published bytes and installed layouts
+        run: python scripts/release.py check --tag "$TAG" --dist downloaded --verify-checksums

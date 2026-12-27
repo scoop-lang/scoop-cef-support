@@ -56,6 +56,12 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
+      - name: Check native build tools for the split compilation test
+        run: |
+          if ! (command -v ninja && command -v clang++ && command -v zstd); then
+            sudo apt-get update
+            sudo apt-get install -y ninja-build clang zstd
+          fi
       - name: Check Python scripts and packaging
         run: |
           python -m compileall -q scripts

@@ -1,0 +1,180 @@
+name: Build one CEF SDK
+run-name: Build ${{ inputs.target }} for ${{ inputs.tag }}
+on:
+  workflow_call:
+    inputs:
+      target: { type: string, required: true }
+      tag: { type: string, required: true }
+      source_run: { type: string, default: '' }
+  workflow_dispatch:
+    inputs:
+      target:
+        description: CEF platform
+        type: choice
+        required: true
+        options: [macosarm64, linux64, windows64]
+      tag:
+        description: CEF release tag including optional suffix
+        type: string
+        required: true
+      source_run:
+        description: Optional main run ID of Prepare Chromium with matching inputs
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      runner: ${{ steps.plan.outputs.runner }}
+      jobs: ${{ steps.plan.outputs.jobs }}
+      count: ${{ steps.plan.outputs.count }}
+      indices: ${{ steps.plan.outputs.indices }}
+      source: ${{ inputs.source_run || github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        name: Choose a native image and partition the compilation
+        env:
+          PLATFORM: ${{ inputs.target }}
+          TAG: ${{ inputs.tag }}
+          SOURCE: ${{ inputs.source_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          from scripts.release import validate_tag
+          validate_tag(os.environ["TAG"])
+          runner, jobs, count = {
+              "macosarm64": ("xcode-27", 3, 5),
+              "linux64": ("ubuntu-24.04", 4, 6),
+              "windows64": ("windows-2025", 4, 12),
+          }[os.environ["PLATFORM"]]
+          print(f"runner={runner}")
+          print(f"jobs={jobs}")
+          print(f"count={count}")
+          print(f"indices={json.dumps(list(range(count)))}")
+          PY
+          if [[ -n "$SOURCE" ]]; then
+            [[ "$SOURCE" =~ ^[0-9]+$ ]]
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE" | jq -er '
+              select(.path == ".github/workflows/prepare.yml" and .event == "workflow_dispatch"
+                and .head_branch == "main" and .head_repository.full_name == env.GITHUB_REPOSITORY) | .head_sha')
+            git diff --exit-code "$sha" HEAD -- scripts/build.py patches .github/scripts/windows.ps1
+          fi
+
+  prepare:
+    needs: plan
+    if: inputs.source_run == ''
+    uses: ./.github/workflows/prepare.yml
+    with:
+      target: ${{ inputs.target }}
+
+  common:
+    needs: [plan, prepare]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.prepare.result == 'success' || needs.prepare.result == 'skipped')
+    runs-on: ${{ needs.plan.outputs.runner }}
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore
+        with:
+          target: ${{ inputs.target }}
+          source-run: ${{ needs.plan.outputs.source }}
+      - name: Build shared generators and their outputs once
+        shell: bash
+        run: python scripts/shards.py common --work "$WORK" -j ${{ needs.plan.outputs.jobs }}
+      - name: Save generated outputs, dependency information and timestamps
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$TAR" --format=pax -cf - -C "$WORK" chromium/src/out |
+            zstd -T2 -3 -o common.tar.zst
+          ls -lh common.tar.zst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: common-${{ inputs.target }}
+          path: common.tar.zst
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+
+  compile:
+    needs: [plan, common]
+    if: ${{ !cancelled() && needs.common.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        index: ${{ fromJSON(needs.plan.outputs.indices) }}
+    runs-on: ${{ needs.plan.outputs.runner }}
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore
+        with:
+          target: ${{ inputs.target }}
+          source-run: ${{ needs.plan.outputs.source }}
+          common-run: ${{ github.run_id }}
+      - name: Compile assigned C, C++ and Objective-C objects
+        shell: bash
+        run: |
+          python scripts/shards.py compile --work "$WORK" -j ${{ needs.plan.outputs.jobs }} \
+            --index ${{ matrix.index }} --count ${{ needs.plan.outputs.count }} --dist parts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: part-${{ inputs.target }}-${{ matrix.index }}
+          path: parts/*.tar.zst
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+
+  link:
+    needs: [plan, compile]
+    if: ${{ !cancelled() && needs.compile.result == 'success' }}
+    runs-on: ${{ needs.plan.outputs.runner }}
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/restore
+        with:
+          target: ${{ inputs.target }}
+          source-run: ${{ needs.plan.outputs.source }}
+          common-run: ${{ github.run_id }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: part-${{ inputs.target }}-*
+          path: parts
+          merge-multiple: true
+      - name: Link the complete CEF graph and build the minimal SDK
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+          PLATFORM: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          python scripts/shards.py link --work "$WORK" -j ${{ needs.plan.outputs.jobs }} \
+            --count ${{ needs.plan.outputs.count }} --dist parts
+          python scripts/build.py package --work "$WORK"
+          python scripts/release.py pack --tag "$TAG" --target "$PLATFORM" --dist dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdk-${{ inputs.target }}
+          path: dist/*.tar.gz
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error

@@ -1,0 +1,40 @@
+name: Restore a Chromium build
+description: Restore the configured source and, on workers, the generated files and tools.
+inputs:
+  target:
+    required: true
+    description: CEF distribution platform
+  source-run:
+    required: true
+    description: Workflow run that prepared the source
+  common-run:
+    required: false
+    description: Workflow run that built shared prerequisites
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/host
+    - uses: actions/download-artifact@v8
+      with:
+        name: source-${{ inputs.target }}
+        run-id: ${{ inputs.source-run }}
+        github-token: ${{ github.token }}
+    - shell: bash
+      run: |
+        set -euo pipefail
+        zstd -dc source.tar.zst | "$TAR" -xf - -C "$WORK"
+        rm source.tar.zst
+        df -h "$WORK"
+    - if: inputs.common-run != ''
+      uses: actions/download-artifact@v8
+      with:
+        name: common-${{ inputs.target }}
+        run-id: ${{ inputs.common-run }}
+        github-token: ${{ github.token }}
+    - if: inputs.common-run != ''
+      shell: bash
+      run: |
+        set -euo pipefail
+        zstd -dc common.tar.zst | "$TAR" -xf - -C "$WORK"
+        rm common.tar.zst
+        df -h "$WORK"

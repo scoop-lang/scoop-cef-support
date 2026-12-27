@@ -12,6 +12,33 @@
 
 每份归档解包后都有同名根目录 `cef-deferred_minimal/`，需分别解压。带后缀时，文件名中的 `v158.0.7` 整段替换成对应标签，例如 `v158.0.7-scoop.1`。下载时保留 SDK 的 `LICENSE.txt` 和 `CREDITS.html`。
 
+## 用 GitHub Actions 构建和发布
+
+[发布工作流](../.github/workflows/release.yml) 使用 GitHub 托管运行器和仓库内建的 `GITHUB_TOKEN`。推送指向 `main` 历史中某个提交的 `v*` 标签会自动构建并发布。手动运行仅允许选择 `main`，默认只构建和校验，保留 `checksums-<尝试次数>` 产物。下面的命令会启动一次演练。
+
+```sh
+gh workflow run release.yml --ref main -f tag=v158.0.7 -f publish=false
+```
+
+默认情况下，工作流并行调用三次 [compile.yml](../.github/workflows/compile.yml)。如果已分别手动运行过三个平台的 `compile.yml`，可以复用这三次构建。先用下面的命令找出同一标签对应的三个成功运行，记录各自的 `databaseId`。
+
+```sh
+gh run list --workflow compile.yml --branch main --event workflow_dispatch \
+  --status success --json databaseId,displayTitle,headSha
+```
+
+将各平台的 ID 分别填入下列环境变量。三个 ID 必须同时提供，且来自本仓库的 `main` 分支。请在 SDK 产物过期前使用。
+
+```sh
+gh workflow run release.yml --ref main -f tag=v158.0.7 -f publish=false \
+  -f macosarm64_run="$MACOSARM64_RUN" -f linux64_run="$LINUX64_RUN" \
+  -f windows64_run="$WINDOWS64_RUN"
+```
+
+工作流会逐项比较构建提交与待发布提交的 `scripts/build.py`、`patches/`、`scripts/release.py`、`scripts/shards.py`、`.github/actions/host/` 和 `.github/scripts/windows.ps1`。有差异时会列出文件，需重建对应平台。仅改动文档或无关 CI 文件可以复用。每份 `sdk-<平台>` 产物必须只含对应标签、Chromium 版本和平台的一个压缩包。
+
+手动正式发布时，将命令中的 `publish=false` 改为 `publish=true`。三个包全部通过解包检查并复核 SHA-256 后，工作流才会为本次运行启动时的 `main` 提交创建标签。已有标签必须指向该提交。工作流创建 GitHub Release，上传三个包和 `SHA256SUMS`，再从 Release 下载全部文件，与发布前的校验和比较并重新解包检查。
+
 ## 打包一个平台
 
 先按 [README](../README.md#构建) 生成 SDK，再为对应平台运行下面的一条命令。Windows 命令行可把 `python3` 换成 `python`。
@@ -34,7 +61,7 @@ python3 scripts/release.py pack --tag v158.0.7 --target windows64
 python3 scripts/release.py check --tag v158.0.7 --dist .build/dist
 ```
 
-[发布工作流](../.github/workflows/release.yml) 使用 GitHub 托管运行器构建和验证。要在本地复核已发布的版本，可从仓库根目录执行下面的命令。`--verify-checksums` 对照下载的校验和进行检查，不会覆盖该文件。
+要在本地复核已发布的版本，可从仓库根目录执行下面的命令。`--verify-checksums` 对照下载的校验和进行检查，不会覆盖该文件。
 
 ```sh
 tag=v158.0.7
