@@ -20,6 +20,9 @@ runs:
         run-id: ${{ inputs.source-run }}
         github-token: ${{ github.token }}
     - shell: bash
+      env:
+        # Git Bash otherwise copies symlink targets that may appear later in the tar.
+        MSYS: winsymlinks:nativestrict
       run: |
         set -euo pipefail
         zstd -dc source.tar.zst | "$TAR" -xf - -C "$WORK"
@@ -33,6 +36,8 @@ runs:
         github-token: ${{ github.token }}
     - if: inputs.common-run != ''
       shell: bash
+      env:
+        MSYS: winsymlinks:nativestrict
       run: |
         set -euo pipefail
         zstd -dc common.tar.zst | "$TAR" -xf - -C "$WORK"
