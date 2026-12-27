@@ -46,7 +46,7 @@ python scripts/build.py --work D:\cef158
 
 ## 使用产物
 
-SDK 默认位于 `.build/<平台>/cef-deferred_minimal`。使用 `--output` 可改变这个 SDK 目录的父目录。把整个 SDK 交给应用，保留 `LICENSE.txt` 和 `CREDITS.html`。在同级的 `scoop-cef` 仓库中，`scripts/build.py` 会自动识别本机 SDK。若两仓库未并排存放，显式指定 `--sdk` 或 `CEF_ROOT`。
+SDK 默认位于 `.build/<平台>/cef-deferred_minimal`。使用 `--output` 可改变这个 SDK 目录的父目录。把整个 SDK 交给应用，保留 `LICENSE.txt` 和 `CREDITS.html`。脚本默认启用 `generate_about_credits=true` 生成 Chromium 的第三方声明。设置自己的 `GN_DEFINES` 时也应保留该选项。在同级的 `scoop-cef` 仓库中，`scripts/build.py` 会自动识别本机 SDK。若两仓库未并排存放，显式指定 `--sdk` 或 `CEF_ROOT`。
 
 ```sh
 python3 scripts/build.py verify

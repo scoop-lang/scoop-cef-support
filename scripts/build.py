@@ -263,7 +263,8 @@ def main() -> None:
         (str(tools), str(tools / "python-bin"), os.environ["PATH"])
     )
     os.environ["GN_OUT_CONFIGS"] = config
-    flags = "symbol_level=0 is_component_build=false"
+    # Non-official Chromium builds otherwise ship a sample credits page.
+    flags = "symbol_level=0 is_component_build=false generate_about_credits=true"
     if target == "windows64":
         os.environ["DEPOT_TOOLS_WIN_TOOLCHAIN"] = "0"
         if not shutil.which("patch.exe"):
