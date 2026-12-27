@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts import release, release_runs
+from scripts import compile_runs, release, release_runs
 
 TAG = "v158.0.7-scoop.1"
 COMMIT = "a" * 40
@@ -59,6 +59,51 @@ class BuildRunsTest(unittest.TestCase):
             ):
                 command.return_value = json.dumps({**self.run_data, key: value})
                 release_runs.verify_run(REPO, "linux64", "42")
+
+    @patch("subprocess.check_output")
+    def test_resume_only_missing_parts_of_a_partial_matrix(self, command):
+        def respond(args, **kwargs):
+            if args[0] == "git":
+                return ""
+            path = args[-1].split("/")
+            if path[-1].startswith("artifacts"):
+                names = {
+                    "42": ["common-macosarm64", "part-macosarm64-0", "part-linux64-2"],
+                    "43": [f"part-macosarm64-{i}" for i in (1, 2, 3, 4)],
+                }[path[-2]]
+                return json.dumps(
+                    {
+                        "artifacts": [
+                            *({"name": name, "expired": False} for name in names),
+                            {"name": "part-macosarm64-1", "expired": True},
+                        ]
+                    }
+                )
+            return json.dumps(
+                {**self.run_data, "id": int(path[-1]), "conclusion": "cancelled"}
+            )
+
+        command.side_effect = respond
+        choose = compile_runs.select_parts
+        self.assertEqual(choose(REPO, "macosarm64", ["42"], "4,2"), ([2, 4], {0: "42"}))
+        self.assertEqual(
+            choose(REPO, "macosarm64", ["42"], ""), ([1, 2, 3, 4], {0: "42"})
+        )
+        indices, parts = choose(REPO, "macosarm64", ["42", "43"], "")
+        self.assertEqual(indices, [])
+        self.assertEqual(parts, {0: "42", 1: "43", 2: "43", 3: "43", 4: "43"})
+        for runs, requested in [
+            (["43"], ""),
+            ([], "3"),
+            (["42"], "0"),
+            (["42"], "5"),
+            (["42"], "-1"),
+        ]:
+            with (
+                self.subTest(runs=runs, shards=requested),
+                self.assertRaises(SystemExit),
+            ):
+                choose(REPO, "macosarm64", runs, requested)
 
     @patch("subprocess.check_output")
     def test_build_inputs_must_match_but_unrelated_ci_changes_are_allowed(

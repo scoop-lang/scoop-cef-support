@@ -32,7 +32,7 @@ def select_runs(inputs: dict[str, str]) -> dict[str, str]:
     return inputs
 
 
-def verify_run(repo: str, target: str, run_id: str) -> None:
+def verify_run(repo: str, target: str, run_id: str, *, partial: bool = False) -> None:
     run = json.loads(
         subprocess.check_output(["gh", "api", f"repos/{repo}/actions/runs/{run_id}"])
     )
@@ -44,11 +44,11 @@ def verify_run(repo: str, target: str, run_id: str) -> None:
         and run.get("head_branch") == "main"
         and run.get("event") == "workflow_dispatch"
         and run.get("path") == ".github/workflows/compile.yml"
-        and run.get("conclusion") == "success"
+        and (partial or run.get("conclusion") == "success")
         and re.fullmatch("[a-f0-9]{40}", sha or "")
     ):
         raise SystemExit(
-            f"{target} run {run_id} must be a successful compile.yml "
+            f"{target} run {run_id} must be a matching compile.yml "
             f"workflow_dispatch on {repo} main"
         )
     changes = subprocess.check_output(

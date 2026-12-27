@@ -37,6 +37,21 @@ gh workflow run compile.yml --ref main -f target=linux64 -f tag=v158.0.7 -f sour
 
 将 `linux64` 换成 `macosarm64` 或 `windows64` 可构建另外两个平台。用 `prepare.yml` 的 `target=all` 可让三个平台共用同一个准备运行 ID。源码、公共依赖和分片在 Actions 里保留两天，完整 SDK 保留七天。遇到临时错误可用 `gh run rerun "$RUN_ID" --failed` 重试失败的作业和依赖它的作业。
 
+### 补编缺失的分片
+
+如果某些分片未分配到运行器，其他分片还在编译，可以先用 `shards` 只补编缺失的分片。分片编号从 0 开始。以下以 macOS 的第 4 号分片为例，`BUILD_RUN` 是生成 `common-macosarm64` 的运行 ID。准备源代码时如果未单独调用 `prepare.yml`，这两条命令都省略 `source_run`。
+
+```sh
+gh workflow run compile.yml --ref main -f target=macosarm64 -f tag=v158.0.7 \
+  -f source_run="$SOURCE_RUN" -f resume_runs="$BUILD_RUN" -f shards=4
+
+# Once both runs have finished, use the second run ID as PART_RUN.
+gh workflow run compile.yml --ref main -f target=macosarm64 -f tag=v158.0.7 \
+  -f source_run="$SOURCE_RUN" -f resume_runs="$BUILD_RUN,$PART_RUN"
+```
+
+带 `shards` 的运行只保存分片。省略 `shards` 会计算仍缺少的分片，补齐后链接 SDK。如果所有分片都已上传，则直接链接。只复用本仓库 `main` 分支中构建输入匹配、尚未过期的产物。发布时使用最终生成 SDK 的运行 ID。
+
 ### 复用成功的平台构建
 
 如果已分别手动运行过三个平台的 `compile.yml`，先用下面的命令找出同一标签对应的三个成功运行，记录各自的 `databaseId`。
