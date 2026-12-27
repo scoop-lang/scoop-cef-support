@@ -55,3 +55,11 @@ python3 scripts/test.py --require-deferred
 ```
 
 SDK 目录可单独保留。在删除专用临时工作区前确认 SDK 已输出到工作区以外。
+
+## 持续集成和发布
+
+[CI](.github/workflows/ci.yml) 在主分支和 PR 中核对固定版本的 CEF 上游、补丁和 SDK 打包脚本。[发布说明](docs/release.md) 介绍三平台归档、本地校验、草稿演练和可选的自托管源码构建。SDK 通过 GitHub Releases 分发，[scoop-cef](https://github.com/scoop-lang/scoop-cef) 独立发布 Scoop 库。
+
+## 许可
+
+本仓库的原创代码可按 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE) 许可使用。上游 CEF、Chromium 和随附依赖保留各自的许可，详见 SDK 中的 `LICENSE.txt` 与 `CREDITS.html`。

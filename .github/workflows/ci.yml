@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [ubuntu-24.04, xcode-27, windows-2025]
+    runs-on: ${{ matrix.image }}
+    steps:
+      - if: runner.os == 'Windows'
+        name: Check MSVC and Windows SDK tools
+        shell: pwsh
+        run: |
+          Get-Volume | Format-Table DriveLetter,Size,SizeRemaining
+          Get-CimInstance Win32_Processor | Format-Table Name,NumberOfLogicalProcessors
+          Get-CimInstance Win32_OperatingSystem | Format-Table TotalVisibleMemorySize
+          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include"
+          Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\dbg*"
+          & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -all -property installationPath
+          Get-Command git, python, zstd
+      - if: runner.os == 'macOS'
+        name: Check Xcode and Metal
+        run: |
+          df -h "$RUNNER_TEMP"
+          sysctl hw.memsize hw.logicalcpu
+          xcodebuild -version
+          ls /Applications | grep Xcode
+          xcrun metal --version
+          command -v zstd
+      - if: runner.os == 'Linux'
+        name: Check compiler host
+        run: |
+          df -h "$RUNNER_TEMP"
+          free -h
+          nproc
+          command -v zstd
+
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Check Python scripts and packaging
+        run: |
+          python -m compileall -q scripts
+          python -m unittest discover -s scripts/tests -v
+      - name: Read the CEF pin from the build script
+        id: upstream
+        run: |
+          python -c 'from scripts.build import CEF, PATCH; print(f"ref={CEF}"); print(f"patch={PATCH}")' >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: chromiumembedded/cef
+          ref: ${{ steps.upstream.outputs.ref }}
+          path: .build/cef
+          persist-credentials: false
+      - name: Check the deferred-paint patch against the pinned source
+        env:
+          PATCH: ${{ steps.upstream.outputs.patch }}
+        run: git -C .build/cef apply --check "$PATCH"

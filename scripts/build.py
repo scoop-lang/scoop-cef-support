@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BRANCH = "8127"
+CEF_VERSION = "158.0.7"
 CEF = "89004482e7003e635a6178275ac8c294c1512103"
 DEPOT = "132599ebbd8d22d1b1bd5ea703a6d3bc493edd71"
 CHROMIUM = "158.0.8127.108"
