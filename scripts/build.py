@@ -192,7 +192,6 @@ def main() -> None:
         os.environ["DEPOT_TOOLS_WIN_TOOLCHAIN"] = "0"
     if target == "linux64":
         flags += " use_sysroot=true"
-        os.environ.setdefault("CEF_INSTALL_SYSROOT", "amd64")
     os.environ.setdefault("GN_DEFINES", flags)
     if args.stage in ("all", "prepare"):
         work.mkdir(parents=True, exist_ok=True)
