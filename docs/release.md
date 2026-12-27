@@ -69,7 +69,7 @@ gh workflow run release.yml --ref main -f tag=v158.0.7 -f publish=false \
   -f windows64_run="$WINDOWS64_RUN"
 ```
 
-工作流会逐项比较构建提交与待发布提交的 `scripts/build.py`、`patches/`、`scripts/release.py`、`scripts/shards.py`、`.github/actions/host/` 和 `.github/scripts/windows.ps1`。有差异时会列出文件，需重建对应平台。仅改动文档或无关 CI 文件可以复用。每份 `sdk-<平台>` 产物必须只含对应标签、Chromium 版本和平台的一个压缩包。
+工作流会逐项比较构建提交与待发布提交的 `scripts/build.py`、`patches/`、`scripts/release.py`、`scripts/shards.py`、`.github/actions/host/` 和 `.github/scripts/windows.ps1`。其中 `patches/windows-link/` 只影响 Windows 的最终链接，更新该目录后可复用原有公共产物与分片，重新运行 Windows 链接作业。构建输入有差异时会列出文件，需重建对应平台。每份 `sdk-<平台>` 产物必须只含对应标签、Chromium 版本和平台的一个压缩包。
 
 手动正式发布时，将命令中的 `publish=false` 改为 `publish=true`。三个包全部通过解包检查并复核 SHA-256 后，工作流才会为本次运行启动时的 `main` 提交创建标签。已有标签必须指向该提交。工作流创建 GitHub Release，上传三个包和 `SHA256SUMS`，再从 Release 下载全部文件，与发布前的校验和比较并重新解包检查。
 
