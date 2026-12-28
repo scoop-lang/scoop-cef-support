@@ -45,8 +45,11 @@ jobs:
           for flag in OFFICIAL_BUILD -flto=thin -fprofile-use=; do
             grep -Fq -- "$flag" "$graph" || { echo "Missing $flag in $graph"; exit 1; }
           done
-          grep -Eo -- '(--lto-O|/opt:lldlto=)0' "$graph"
-          grep -Eo -- 'chrome-[^ /"]+\.profdata' "$graph" | sort -u
+          # GN can escape the colon in /opt:lldlto=0 as $: in Ninja files.
+          level=$(grep -aEo -- '(--lto-O|lldlto=)[0-9]+' "$graph" | sort -u)
+          echo "CEF ThinLTO link option: $level"
+          [[ "$level" == --lto-O0 || "$level" == lldlto=0 ]]
+          grep -aEo -- 'chrome-[[:alnum:]-]+\.profdata' "$graph" | sort -u
       - name: Preserve the configured sources and timestamps
         shell: bash
         run: |
