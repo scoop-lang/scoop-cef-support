@@ -78,12 +78,14 @@ gh workflow run release.yml --ref main -f tag=v158.0.7 -f publish=false \
 先按 [README](../README.md#构建) 生成 SDK，再为对应平台运行下面的一条命令。Windows 命令行可把 `python3` 换成 `python`。
 
 ```sh
-python3 scripts/release.py pack --tag v158.0.7 --target macosarm64
-python3 scripts/release.py pack --tag v158.0.7 --target linux64
-python3 scripts/release.py pack --tag v158.0.7 --target windows64
+python3 scripts/release.py pack --strip --tag v158.0.7 --target macosarm64
+python3 scripts/release.py pack --strip --tag v158.0.7 --target linux64
+python3 scripts/release.py pack --strip --tag v158.0.7 --target windows64
 ```
 
 默认读取 `.build/<平台>/cef-deferred_minimal`，将归档写入 `.build/dist/`。可用 `--sdk` 指定 SDK 根目录，用 `--dist` 指定输出目录。不同版本分别存放。已有 SDK 保持原样，归档中的 macOS Framework 可执行文件、动态库和 Linux 库及沙箱保留运行所需的模式位。
+
+GitHub Actions 在各平台打包时启用 `--strip`。macOS 用 `xcrun strip -x` 去掉 Framework 主库和附带动态库中的本地符号，应用打包时仍需按从内到外的顺序签名。Linux 用 `strip --strip-unneeded` 处理共享库和 `chrome-sandbox`。Windows 的 DLL、EXE 和导入库保持原样。手动打包时省略 `--strip` 可保留原有符号。
 
 脚本核对 `include/cef_version.h` 中的 CEF 完整版本、Git 提交和 Chromium 版本。它还检查延迟还帧的 C++ 接口、C API 与 wrapper，CMake 文件、平台运行库、资源和第三方声明。macOS 需要完整 Framework 及 Libraries 和 Resources，Linux 需要 `chrome-sandbox` 和 `libcef.so`，Windows 需要 `libcef.dll`、`libcef.lib`、`bootstrap.exe` 和 `bootstrapc.exe`。
 

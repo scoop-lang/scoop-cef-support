@@ -194,7 +194,7 @@ jobs:
           python scripts/shards.py link --work "$WORK" -j ${{ needs.plan.outputs.jobs }} \
             --count ${{ needs.plan.outputs.count }} --dist parts
           python scripts/build.py package --work "$WORK"
-          python scripts/release.py pack --tag "$TAG" --target "$PLATFORM" --dist dist
+          python scripts/release.py pack --strip --tag "$TAG" --target "$PLATFORM" --dist dist
       - uses: actions/upload-artifact@v7
         with:
           name: sdk-${{ inputs.target }}

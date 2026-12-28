@@ -7,6 +7,8 @@ import argparse
 import gzip
 import hashlib
 import re
+import shutil
+import subprocess
 import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -114,7 +116,27 @@ def verify(sdk: Path, target: str) -> None:
             )
 
 
-def pack(sdk: Path, tag: str, target: str, dist: Path) -> Path:
+def stripped_copy(sdk: Path, target: str, staging: Path) -> Path:
+    # Write stripped binaries directly to staging. Keep the original SDK for
+    # debugging, and never run a strip tool on Windows DLLs or import libraries.
+    if target == "windows64":
+        return sdk
+    command = (
+        ["xcrun", "strip", "-x"]
+        if target == "macosarm64"
+        else ["strip", "--strip-unneeded"]
+    )
+
+    def copy(src, dst):
+        if Path(src).relative_to(sdk).as_posix() in EXECUTABLES[target]:
+            subprocess.run([*command, "-o", dst, src], check=True)
+            return dst
+        return shutil.copy2(src, dst)
+
+    return shutil.copytree(sdk, staging / SDK, symlinks=True, copy_function=copy)
+
+
+def pack(sdk: Path, tag: str, target: str, dist: Path, *, strip: bool = False) -> Path:
     path = dist / asset(tag, target)
     verify(sdk, target)
     if dist.resolve().is_relative_to(sdk.resolve()):
@@ -138,6 +160,8 @@ def pack(sdk: Path, tag: str, target: str, dist: Path) -> Path:
     dist.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dist) as staging:
         temp = Path(staging) / path.name
+        if strip:
+            sdk = stripped_copy(sdk, target, Path(staging))
         with (
             temp.open("wb") as raw,
             gzip.GzipFile(
@@ -193,6 +217,11 @@ def main() -> None:
     package = commands.add_parser("pack", help="Package one platform's SDK")
     package.add_argument("--target", required=True, choices=TARGETS)
     package.add_argument("--sdk", type=Path, help="Override the SDK directory")
+    package.add_argument(
+        "--strip",
+        action="store_true",
+        help="Strip local symbols from macOS and Linux release binaries on the native host",
+    )
     matrix = commands.add_parser(
         "check", help="Check all three archives and write SHA256SUMS"
     )
@@ -207,7 +236,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.command == "pack":
         sdk = args.sdk or build.ROOT / ".build" / args.target / SDK
-        pack(sdk, args.tag, args.target, args.dist)
+        pack(sdk, args.tag, args.target, args.dist, strip=args.strip)
     else:
         check(args.tag, args.dist, args.verify_checksums)
 

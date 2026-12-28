@@ -2,6 +2,9 @@
 
 import hashlib
 import io
+import shutil
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -100,7 +103,9 @@ class ReleaseTest(unittest.TestCase):
         lines = []
         for target in ("linux64", "macosarm64", "windows64"):
             sdk = write_sdk(self.root, target)
-            path = release.pack(sdk, TAG, target, self.dist)
+            path = release.pack(
+                sdk, TAG, target, self.dist, strip=target == "windows64"
+            )
             self.assertEqual(
                 path.name, f"scoop-cef-v158.0.7-chromium-158.0.8127.108-{target}.tar.gz"
             )
@@ -126,6 +131,45 @@ class ReleaseTest(unittest.TestCase):
         (self.dist / "extra.tar.gz").touch()
         with self.assertRaisesRegex(SystemExit, "Expected exactly"):
             release.check(TAG, self.dist)
+
+    @unittest.skipUnless(
+        sys.platform in ("darwin", "linux") and shutil.which("cc"),
+        "requires a native macOS or Linux C toolchain",
+    )
+    def test_strip_preserves_exports_and_input_sdk(self):
+        mac = sys.platform == "darwin"
+        target = "macosarm64" if mac else "linux64"
+        sdk = write_sdk(self.root, target)
+        library = self.root / "probe"
+        subprocess.run(
+            [
+                "cc",
+                "-dynamiclib" if mac else "-shared",
+                "-fPIC",
+                "-x",
+                "c",
+                "-",
+                "-o",
+                library,
+            ],
+            input=b"static int local_probe(void) { return 42; }\n"
+            b"int exported_probe(void) { return local_probe(); }\n",
+            check=True,
+        )
+        original = library.read_bytes()
+        self.assertIn(b"local_probe", original)
+        for binary in release.EXECUTABLES[target]:
+            (sdk / binary).write_bytes(original)
+
+        path = release.pack(sdk, TAG, target, self.dist, strip=True)
+        with tarfile.open(path) as archive:
+            for binary in release.EXECUTABLES[target]:
+                self.assertEqual((sdk / binary).read_bytes(), original)
+                entry = archive.getmember(f"{release.SDK}/{binary}")
+                self.assertEqual(entry.mode, 0o755)
+                data = archive.extractfile(entry).read()
+                self.assertIn(b"exported_probe", data)
+                self.assertNotIn(b"local_probe", data)
 
     def test_reject_incomplete_or_unpatched_sdk(self):
         sdk = write_sdk(self.root, "windows64")
