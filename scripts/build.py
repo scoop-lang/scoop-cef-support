@@ -20,6 +20,7 @@ CHROMIUM = "158.0.8127.108"
 SHA256 = "599f17abc63ad485a1aad779ed1f6086273cd0bb3785edd5e3a1a7073c6a71f3"
 URL = f"https://storage.googleapis.com/chromium-browser-official/chromium-{CHROMIUM}.tar.xz"
 PATCH = ROOT / "patches" / f"cef-{CEF[:7]}-deferred-paint.patch"
+WINDOWS_PATCH = ROOT / "patches/windows-link/instance-tracer.patch"
 PLATFORMS = {
     ("darwin", "arm64"): ("macosarm64", "arm64", []),
     ("linux", "x86_64"): ("linux64", "x64", ["chrome_sandbox"]),
@@ -136,16 +137,14 @@ def check_chromium(src: Path) -> None:
         raise SystemExit(f"Expected Chromium {CHROMIUM}, found {version}")
 
 
-def apply_patch(cef: Path) -> None:
-    verify_revision(cef, CEF)
+def apply_patch(directory: Path, patch: Path) -> None:
     if subprocess.run(
-        ["git", "apply", "--reverse", "--check", PATCH],
-        cwd=cef,
+        ["git", "apply", "--reverse", "--check", patch],
+        cwd=directory,
         stderr=subprocess.DEVNULL,
         check=False,
     ).returncode:
-        run(cef, "git", "apply", "--check", PATCH)
-        run(cef, "git", "apply", PATCH)
+        run(directory, "git", "apply", patch)
 
 
 def executable(name: str) -> str:
@@ -289,7 +288,8 @@ def main() -> None:
     check_chromium(src)
     cef = src / "cef"
     if args.stage != "package":
-        apply_patch(cef)
+        verify_revision(cef, CEF)
+        apply_patch(cef, PATCH)
         if target == "windows64" and not (src / ".git").exists():
             prepare_windows_archive(src, tools)
         if args.stage == "prepare":
@@ -304,6 +304,10 @@ def main() -> None:
         run(cef, cef / create)
         if args.stage == "configure":
             return
+        if target == "windows64":
+            # Full local builds link here. Split builds apply the same patch
+            # when the final Ninja graph is assembled by the link job.
+            apply_patch(src, WINDOWS_PATCH)
         jobs = ["-j", args.jobs] if args.jobs else []
         run(
             src,

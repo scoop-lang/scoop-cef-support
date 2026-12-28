@@ -29,15 +29,12 @@ Windows 使用源码包时，脚本会将遮挡 `python3.exe` 的 Linux 解释�
 python3 scripts/build.py --work "$HOME/cef158"
 ```
 
-Windows 还需要[实例追踪修复](patches/windows-link/instance-tracer.patch)。在新工作区完成准备后应用一次，再编译。后续在同一个工作区增量构建时只需重跑最后一行。
-
 ```powershell
-python scripts/build.py prepare --work D:\cef158
-git -C D:\cef158\chromium\src apply "$PWD\patches\windows-link\instance-tracer.patch"
-python scripts/build.py build --work D:\cef158
+# Windows
+python scripts/build.py --work D:\cef158
 ```
 
-这个版本的 CEF 在 Windows 非组件开发构建中启用 Chromium 的 `InstanceTracer`。释放跟踪记录时，分配器回调可能再次进入同一个追踪器，导致启动挂起。补丁在锁内取出记录、在锁外销毁，保留实例追踪和内存保护功能。托管构建在最终链接前自动应用补丁并重新编译该对象文件。
+这个版本的 CEF 在 Windows 非组件开发构建中启用 Chromium 的 `InstanceTracer`。释放跟踪记录时，分配器回调可能再次进入同一个追踪器，导致启动挂起。[Windows 补丁](patches/windows-link/instance-tracer.patch)在锁内取出记录、在锁外销毁，保留实例追踪和内存保护功能。本地 `all` 和 `build` 在调用 Ninja 前应用补丁，托管构建在最终链接阶段应用并重新编译该对象文件。
 
 | 子命令 | 工作内容 |
 | --- | --- |
