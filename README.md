@@ -20,7 +20,9 @@
 
 ## 构建
 
-在对应平台的仓库根目录运行。首次执行会下载并校验约 4 GB 的官方源码压缩包，再通过 CEF 的 [automate-git.py](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/tools/automate/automate-git.py) 解包和拉取依赖。默认生成单一的 Release、非组件构建，使用 `symbol_level=0`。可用 `-j` 限制并行编译任务数。
+在对应平台的仓库根目录运行。首次执行会下载并校验约 4 GB 的官方源码压缩包，再通过 CEF 的 [automate-git.py](https://github.com/chromiumembedded/cef/blob/89004482e7003e635a6178275ac8c294c1512103/tools/automate/automate-git.py) 解包和拉取依赖。可用 `-j` 限制并行编译任务数。
+
+三个平台默认生成非组件 Release，设置 `symbol_level=0`、`is_official_build=true`、`use_thin_lto=true` 和 `chrome_pgo_phase=2`。配置前，Chromium 的 `tools/update_pgo_profiles.py` 根据源码中的 `chrome/build/{mac-arm,linux,win64}.pgo.txt` 下载当前平台的 PGO 数据。主库沿用 CEF 默认的 ThinLTO 链接级别 O0，编译阶段保留优化。自定义 `GN_DEFINES` 会覆盖整组默认参数。
 
 Windows 使用源码包时，脚本会将遮挡 `python3.exe` 的 Linux 解释器改名为 `python3.elf`，并按 Chromium 的 `DEPS` 补齐源码包缺少的 gperf、DirectX-Headers、multimedia-redirection、webauthn 和 Perl。已准备好的工作区会复用这些依赖。
 

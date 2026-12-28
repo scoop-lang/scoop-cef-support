@@ -29,15 +29,15 @@ if [[ "$sha" != "$COMMIT" ]]; then
   exit 1
 fi
 
-repack_note=""
+build_note="三个平台均启用 Official Build、ThinLTO 和 Chromium 对应平台的 PGO 数据，主库保留默认的 O0 链接级别。"
 if [[ -n "${REPACK_FROM:-}" ]]; then
-  repack_note="本次复用 $REPACK_FROM 的 SDK，移除 macOS 和 Linux 运行库的本地符号。Windows 归档内容保持不变。"
+  build_note="本次复用 $REPACK_FROM 的 SDK，移除 macOS 和 Linux 运行库的本地符号。Windows 归档内容保持不变。"
 fi
 
 gh release create "$TAG" ./*.tar.gz SHA256SUMS --verify-tag --target "$COMMIT" \
   --title "Scoop CEF $TAG · Chromium $CHROMIUM" --notes-file - <<NOTES
 CEF $CEF · Chromium $CHROMIUM
-$repack_note
+$build_note
 
 三个最小 SDK 都包含延迟归还 GPU 帧的补丁，供 scoop-cef 构建和运行浏览器。根据目标平台选择一个压缩包。
 

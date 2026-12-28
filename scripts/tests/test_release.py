@@ -93,6 +93,20 @@ def write_sdk(directory: Path, target: str) -> Path:
 
 
 class ReleaseTest(unittest.TestCase):
+    def test_native_release_optimizations(self):
+        for target, profile in (
+            ("macosarm64", "mac-arm"),
+            ("linux64", "linux"),
+            ("windows64", "win64"),
+        ):
+            with self.subTest(target=target):
+                self.assertEqual(build.PGO_TARGETS[target], profile)
+                flags = build.release_flags(target).split()
+                self.assertIn("is_official_build=true", flags)
+                self.assertIn("use_thin_lto=true", flags)
+                self.assertIn("chrome_pgo_phase=2", flags)
+                self.assertEqual("use_sysroot=true" in flags, target == "linux64")
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

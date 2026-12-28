@@ -26,6 +26,19 @@ PLATFORMS = {
     ("linux", "x86_64"): ("linux64", "x64", ["chrome_sandbox"]),
     ("win32", "amd64"): ("windows64", "x64", ["bootstrap", "bootstrapc"]),
 }
+PGO_TARGETS = {"macosarm64": "mac-arm", "linux64": "linux", "windows64": "win64"}
+
+
+def release_flags(target: str) -> str:
+    # Keep CEF's default ThinLTO link level. The compiler still optimizes
+    # with the profile pinned by this Chromium revision.
+    flags = (
+        "symbol_level=0 is_component_build=false generate_about_credits=true "
+        "is_official_build=true use_thin_lto=true chrome_pgo_phase=2"
+    )
+    if target == "linux64":
+        flags += " use_sysroot=true"
+    return flags
 
 
 def run(directory: Path, *args: object) -> None:
@@ -263,8 +276,7 @@ def main() -> None:
         (str(tools), str(tools / "python-bin"), os.environ["PATH"])
     )
     os.environ["GN_OUT_CONFIGS"] = config
-    # Non-official Chromium builds otherwise ship a sample credits page.
-    flags = "symbol_level=0 is_component_build=false generate_about_credits=true"
+    flags = os.environ.setdefault("GN_DEFINES", release_flags(target))
     if target == "windows64":
         os.environ["DEPOT_TOOLS_WIN_TOOLCHAIN"] = "0"
         if not shutil.which("patch.exe"):
@@ -278,9 +290,6 @@ def main() -> None:
                     "Add the Git for Windows usr/bin directory to PATH for patch.exe"
                 )
             os.environ["PATH"] += os.pathsep + str(patch_bin)
-    if target == "linux64":
-        flags += " use_sysroot=true"
-    os.environ.setdefault("GN_DEFINES", flags)
     if args.stage in ("all", "prepare", "configure"):
         work.mkdir(parents=True, exist_ok=True)
         prepare(work, arch, args.archive.resolve() if args.archive else None)
@@ -292,6 +301,17 @@ def main() -> None:
         apply_patch(cef, PATCH)
         if target == "windows64" and not (src / ".git").exists():
             prepare_windows_archive(src, tools)
+        if "chrome_pgo_phase=2" in flags.split() and "pgo_data_path=" not in flags:
+            # Tarball builds skip the optional checkout_pgo_profiles hooks.
+            # Fetch only the native profile before GN resolves its path.
+            run(
+                src,
+                tools / "python-bin" / executable("python3"),
+                "tools/update_pgo_profiles.py",
+                f"--target={PGO_TARGETS[target]}",
+                "update",
+                "--gs-url-base=chromium-optimization-profiles/pgo_profiles",
+            )
         if args.stage == "prepare":
             return
         if target == "macosarm64":

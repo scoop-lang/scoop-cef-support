@@ -33,6 +33,20 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/build.py configure --work "$WORK"
+      - name: Verify the official CEF compile and link flags
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$WORK/chromium/src/out"
+          case "$RUNNER_OS" in
+            macOS) graph=Release_GN_arm64/obj/cef/cef_framework_shared_library.ninja ;;
+            *) graph=Release_GN_x64/obj/cef/libcef.ninja ;;
+          esac
+          for flag in OFFICIAL_BUILD -flto=thin -fprofile-use=; do
+            grep -Fq -- "$flag" "$graph" || { echo "Missing $flag in $graph"; exit 1; }
+          done
+          grep -Eo -- '(--lto-O|/opt:lldlto=)0' "$graph"
+          grep -Eo -- 'chrome-[^ /"]+\.profdata' "$graph" | sort -u
       - name: Preserve the configured sources and timestamps
         shell: bash
         run: |
