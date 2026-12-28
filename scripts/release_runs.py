@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -90,25 +92,81 @@ def download(repo: str, target: str, run_id: str, tag: str, dist: Path) -> None:
         sdk.rename(dist / name)
 
 
+def repack(repo: str, target: str, source: str, tag: str, dist: Path) -> None:
+    name = release.asset(source, target)
+    destination = dist / release.asset(tag, target)
+    with tempfile.TemporaryDirectory(dir=dist) as temp:
+        subprocess.run(
+            [
+                "gh",
+                "release",
+                "download",
+                source,
+                "--repo",
+                repo,
+                "--pattern",
+                name,
+                "--pattern",
+                "SHA256SUMS",
+                "--dir",
+                temp,
+            ],
+            check=True,
+        )
+        archive = Path(temp) / name
+        with archive.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        sums = (Path(temp) / "SHA256SUMS").read_text(encoding="ascii").splitlines()
+        if f"{digest}  {name}" not in sums:
+            raise SystemExit(f"Unexpected SHA-256 for {name}")
+        if target == "windows64":
+            archive.rename(destination)
+            return
+        with tarfile.open(archive, "r:gz") as bundle:
+            bundle.extractall(temp, filter="data")
+        release.pack(Path(temp) / release.SDK, tag, target, dist, strip=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["plan", "download"])
+    parser.add_argument("command", choices=["plan", "download", "repack"])
     args = parser.parse_args()
     repo = os.environ["GITHUB_REPOSITORY"]
     tag = os.environ["TAG"]
     release.validate_tag(tag)
+    source = os.environ.get("REPACK_FROM", "")
     runs = select_runs(
         {target: os.environ[f"{target.upper()}_RUN"] for target in release.TARGETS}
     )
     if args.command == "plan":
+        if source:
+            release.validate_tag(source)
+            if source == tag or runs:
+                raise SystemExit("Repack to a different tag without compile run IDs")
+            subprocess.run(
+                [
+                    "git",
+                    "diff",
+                    "--exit-code",
+                    f"refs/tags/{source}",
+                    "HEAD",
+                    "--",
+                    "patches",
+                ],
+                check=True,
+            )
         for target, run_id in runs.items():
             verify_run(repo, target, run_id)
-        print(f"reuse={str(bool(runs)).lower()}")
+        mode = "repack" if source else "reuse" if runs else "compile"
+        print(f"mode={mode}")
         print(f"cef={release.build.CEF_VERSION}")
         print(f"chromium={release.build.CHROMIUM}")
     else:
         dist = Path("dist")
         dist.mkdir(exist_ok=True)
+        if args.command == "repack":
+            repack(repo, os.environ["PLATFORM"], source, tag, dist)
+            return
         for target in release.TARGETS:
             download(
                 repo, target, runs.get(target, os.environ["GITHUB_RUN_ID"]), tag, dist

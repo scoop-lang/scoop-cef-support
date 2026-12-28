@@ -22,6 +22,16 @@ gh workflow run release.yml --ref main -f tag=v158.0.7 -f publish=false
 
 默认情况下，工作流并行调用三次 [compile.yml](../.github/workflows/compile.yml)。也可以按下面的步骤独立构建各平台，最后合并发布。
 
+### 从已有 Release 重新打包
+
+仅调整打包方式时，可以用 `repack_from` 指定同一 CEF 版本的已发布标签。新旧标签必须不同，`patches/` 必须相同，同时留空三个编译运行 ID。以下命令演练重新打包，正式发布时将 `publish` 改为 `true`。
+
+```sh
+gh workflow run release.yml --ref main -f tag=v158.0.7-scoop.1 -f repack_from=v158.0.7 -f publish=false
+```
+
+工作流跳过 Chromium 编译，下载各平台原始归档，按原版 `SHA256SUMS` 核对后，在 macOS 和 Linux 上分别精简符号并重新打包。Windows 归档只更改文件名。后续沿用完整发布流程的解包、校验和发布后回读检查。
+
 ### 分阶段构建
 
 1. [prepare.yml](../.github/workflows/prepare.yml) 在各平台下载固定的 Chromium 和 CEF，应用补丁，生成 GN / Ninja 构建文件。源码、工具和构建图一起保存为 `source-<平台>`。

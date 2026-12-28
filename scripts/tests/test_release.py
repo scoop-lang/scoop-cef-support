@@ -10,8 +10,9 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
-from scripts import build, release
+from scripts import build, release, release_runs
 
 TAG = "v158.0.7"
 
@@ -161,7 +162,7 @@ class ReleaseTest(unittest.TestCase):
         for binary in release.EXECUTABLES[target]:
             (sdk / binary).write_bytes(original)
 
-        path = release.pack(sdk, TAG, target, self.dist, strip=True)
+        path = self.repack(sdk, target)
         with tarfile.open(path) as archive:
             for binary in release.EXECUTABLES[target]:
                 self.assertEqual((sdk / binary).read_bytes(), original)
@@ -170,6 +171,34 @@ class ReleaseTest(unittest.TestCase):
                 data = archive.extractfile(entry).read()
                 self.assertIn(b"exported_probe", data)
                 self.assertNotIn(b"local_probe", data)
+
+    def repack(self, sdk: Path, target: str, *, corrupt: bool = False) -> Path:
+        original = release.pack(sdk, TAG, target, self.root)
+        data = original.read_bytes()
+        tag = TAG + "-scoop.1"
+        self.dist.mkdir(exist_ok=True)
+
+        def download(args, **kwargs):
+            directory = Path(args[args.index("--dir") + 1])
+            (directory / original.name).write_bytes(data + b"!" if corrupt else data)
+            (directory / "SHA256SUMS").write_text(
+                f"{hashlib.sha256(data).hexdigest()}  {original.name}\n"
+            )
+
+        # Leave subprocess.run available to the real strip tool.
+        with patch.object(release_runs, "subprocess") as gh:
+            gh.run.side_effect = download
+            release_runs.repack("test/cef", target, TAG, tag, self.dist)
+        return self.dist / release.asset(tag, target)
+
+    def test_repack_checks_digest_and_keeps_windows_archive(self):
+        sdk = write_sdk(self.root, "windows64")
+        with self.assertRaisesRegex(SystemExit, "SHA-256"):
+            self.repack(sdk, "windows64", corrupt=True)
+        self.assertEqual(list(self.dist.iterdir()), [])
+        path = self.repack(sdk, "windows64")
+        original = self.root / release.asset(TAG, "windows64")
+        self.assertEqual(path.read_bytes(), original.read_bytes())
 
     def test_reject_incomplete_or_unpatched_sdk(self):
         sdk = write_sdk(self.root, "windows64")

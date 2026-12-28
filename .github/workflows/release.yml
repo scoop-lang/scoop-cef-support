@@ -13,6 +13,9 @@ on:
         description: Create the tag on this main commit and publish the verified SDKs
         type: boolean
         default: false
+      repack_from:
+        description: Repackage the SDKs of a published tag instead of compiling Chromium
+        type: string
       macosarm64_run:
         description: Optional macosarm64 compile.yml run ID (all three or none)
         type: string
@@ -33,6 +36,7 @@ concurrency:
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
+  REPACK_FROM: ${{ inputs.repack_from }}
   MACOSARM64_RUN: ${{ inputs.macosarm64_run }}
   LINUX64_RUN: ${{ inputs.linux64_run }}
   WINDOWS64_RUN: ${{ inputs.windows64_run }}
@@ -50,7 +54,7 @@ jobs:
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       commit: ${{ steps.plan.outputs.commit }}
-      reuse: ${{ steps.plan.outputs.reuse }}
+      mode: ${{ steps.plan.outputs.mode }}
       cef: ${{ steps.plan.outputs.cef }}
       chromium: ${{ steps.plan.outputs.chromium }}
     steps:
@@ -75,7 +79,7 @@ jobs:
 
   compile:
     needs: plan
-    if: needs.plan.outputs.reuse == 'false'
+    if: needs.plan.outputs.mode == 'compile'
     strategy:
       fail-fast: false
       matrix:
@@ -85,12 +89,40 @@ jobs:
       target: ${{ matrix.target }}
       tag: ${{ needs.plan.outputs.tag }}
 
+  repack:
+    needs: plan
+    if: needs.plan.outputs.mode == 'repack'
+    strategy:
+      matrix:
+        target: [macosarm64, linux64, windows64]
+    # The Windows archive is unchanged, so it can be copied on Linux.
+    runs-on: ${{ matrix.target == 'macosarm64' && 'xcode-27' || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: Check the original release asset and package it under the new tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.target }}
+        run: python -m scripts.release_runs repack
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdk-${{ matrix.target }}
+          path: dist/*.tar.gz
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+
   verify:
-    needs: [plan, compile]
+    needs: [plan, compile, repack]
     if: >-
       !cancelled() && needs.plan.result == 'success' &&
-      ((needs.plan.outputs.reuse == 'false' && needs.compile.result == 'success') ||
-       (needs.plan.outputs.reuse == 'true' && needs.compile.result == 'skipped'))
+      (needs.compile.result == 'success' || needs.repack.result == 'success' ||
+       needs.plan.outputs.mode == 'reuse')
     runs-on: ubuntu-24.04
     outputs:
       checksums: ${{ steps.sums.outputs.artifact-id }}
