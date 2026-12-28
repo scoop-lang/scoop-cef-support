@@ -14,6 +14,8 @@
 
 ## 用 GitHub Actions 构建和发布
 
+需要查看三种托管运行器的磁盘、内存和工具版本时，单独执行 `gh workflow run ci.yml --ref main`。发布流程会运行脚本测试和补丁检查，复用已编译的 SDK 时无需再申请三个平台的运行器来列出环境信息。
+
 [发布工作流](../.github/workflows/release.yml) 使用 GitHub 托管运行器和仓库内建的 `GITHUB_TOKEN`。推送指向 `main` 历史中某个提交的 `v*` 标签会自动构建并发布。手动运行仅允许选择 `main`，默认只构建和校验，保留 `checksums-<尝试次数>` 产物。下面的命令会启动一次演练。
 
 ```sh

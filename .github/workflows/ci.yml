@@ -12,7 +12,9 @@ permissions:
 
 jobs:
   host:
-    if: github.event_name == 'workflow_dispatch'
+    # A manually dispatched release also passes workflow_dispatch to its
+    # callees. Only a direct CI dispatch requests a fresh host inventory.
+    if: github.event_name == 'workflow_dispatch' && github.workflow == 'CI'
     strategy:
       fail-fast: false
       matrix:
